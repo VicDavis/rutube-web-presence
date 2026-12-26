@@ -4,9 +4,9 @@ registerParser({
   authors: ["Vic Davis"],
   authorsLinks: ["https://github.com/VicDavis"],
   title: "RUTUBE",
-  version: "1.0.1",
+  version: "1.0.2",
   description: "",
-  lastUpdated: "1798120874954",
+  lastUpdated: "1798305011324",
   mode: "watch",
   watchAutoDetect: "disable",
   category: ["video"],
@@ -30,6 +30,8 @@ registerParser({
       // Поэтому вкладки RUTUBE сообщают друг другу, какой фильм запущен последним,
       // и все показывают именно его. Чья вкладка закреплена, уже не важно.
       const SHARED_KEY = "__rutubeWpNow";
+      const SEEN_KEY = "__rutubeWpSeen";
+      const HIDE_MS = 5000; // столько ждем, не откроют ли другую вкладку RUTUBE
       const SENT_KEY = "__rutubeWpSent";
       const PLAYING_TTL_MS = 20000; // играющая вкладка молчит дольше: значит, ее уже нет
       const PAUSED_TTL_MS = 180000; // скрытая вкладка на паузе просыпается примерно раз в минуту
@@ -97,10 +99,39 @@ registerParser({
         } catch {}
       }
 
+      // Видит ли пользователь RUTUBE. Вкладка на виду отмечается при каждом запуске скрипта
+      function siteSeen(now) {
+        let seen = null;
+        try {
+          seen = JSON.parse(localStorage.getItem(SEEN_KEY));
+        } catch {}
+        if (!document.hidden) {
+          st.hiddenAt = 0;
+          try {
+            localStorage.setItem(SEEN_KEY, JSON.stringify({ tab: st.tabId, ts: now }));
+          } catch {}
+          return true;
+        }
+        if (seen && seen.tab === st.tabId) {
+          try {
+            localStorage.removeItem(SEEN_KEY);
+          } catch {}
+          seen = null;
+        }
+        if (!st.hiddenAt) {
+          st.hiddenAt = now;
+          if (st.run) setTimeout(st.run, HIDE_MS + 50);
+        }
+        return now - st.hiddenAt < HIDE_MS || now - ((seen && seen.ts) || 0) < 15000;
+      }
+
       if (!st.bound) {
         st.bound = true;
         window.addEventListener("storage", (e) => {
           if (e.key === SHARED_KEY && st.sent && st.run) st.run();
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (st.run) st.run();
         });
         window.addEventListener("pagehide", dropShared);
       }
@@ -282,6 +313,11 @@ registerParser({
         // Вкладка, которая уже показывала статус, продолжает, но с главным фильмом
         if (sharedIsOther && (st.sent || ownPlaying)) show = shared;
       }
+
+      // Пауза держит статус, пока на виду хоть одна вкладка RUTUBE. Иначе Web Presence
+      // не покажет видео с другого сайта
+      const seen = siteSeen(now);
+      if (show && !show.playing && !seen) show = null;
 
       if (!show) {
         const wasSent = st.sent;
